@@ -24,18 +24,29 @@
             color: #333;
             font-weight: bold;
         }
-        button {
-            padding: 8px 16px;
-            font-size: 15px;
+        .controls {
+            display: flex;
+            gap: 10px;
             margin-bottom: 15px;
+            flex-wrap: wrap;
+            justify-content: center;
+        }
+        button, select {
+            padding: 8px 14px;
+            font-size: 15px;
             cursor: pointer;
-            border: none;
+            border: 1px solid #ccc;
             border-radius: 6px;
+            background-color: #fff;
+            color: #333;
+        }
+        button.primary {
             background-color: #333;
             color: #fff;
+            border-color: #333;
         }
         button:hover {
-            background-color: #555;
+            opacity: 0.88;
         }
         canvas {
             background-color: #deb887;
@@ -50,7 +61,16 @@
 
     <h1>五子棋</h1>
     <div id="status">当前回合：黑棋</div>
-    <button onclick="resetGame()">重新开始</button>
+
+    <div class="controls">
+        <select id="modeSelect" onchange="changeMode()">
+            <option value="ai">人机对战（你执黑）</option>
+            <option value="pvp">双人对战</option>
+        </select>
+        <button onclick="undoMove()">悔棋</button>
+        <button class="primary" onclick="resetGame()">重新开始</button>
+    </div>
+
     <canvas id="board" width="450" height="450"></canvas>
 
     <script>
@@ -63,15 +83,27 @@
 
         // 0 = 空位, 1 = 黑棋, 2 = 白棋
         let board = [];
+        let history = []; // 记录每一步 { x, y, player }
         let currentPlayer = 1;
         let gameOver = false;
+        let gameMode = 'ai'; // 'ai' 或 'pvp'
 
         function initBoard() {
             board = Array.from({ length: GRID_SIZE }, () => Array(GRID_SIZE).fill(0));
+            history = [];
             currentPlayer = 1;
             gameOver = false;
-            document.getElementById('status').textContent = '当前回合：黑棋';
+            updateStatus('当前回合：黑棋');
             drawAll();
+        }
+
+        function updateStatus(text) {
+            document.getElementById('status').textContent = text;
+        }
+
+        function changeMode() {
+            gameMode = document.getElementById('modeSelect').value;
+            resetGame();
         }
 
         function drawBoard() {
@@ -123,6 +155,17 @@
                     ctx.stroke();
                 }
             }
+
+            // 标记最后一手落子
+            if (history.length > 0) {
+                const last = history[history.length - 1];
+                const cx = PADDING + last.x * CELL_SIZE;
+                const cy = PADDING + last.y * CELL_SIZE;
+                ctx.beginPath();
+                ctx.arc(cx, cy, 3.5, 0, Math.PI * 2);
+                ctx.fillStyle = '#e53935';
+                ctx.fill();
+            }
         }
 
         function drawAll() {
@@ -130,19 +173,17 @@
             drawPieces();
         }
 
-        // 检查从 (x, y) 落子后是否连成 5 子
         function checkWin(x, y, player) {
             const directions = [
-                [1, 0],  // 横向
-                [0, 1],  // 纵向
-                [1, 1],  // 右斜
-                [1, -1]  // 左斜
+                [1, 0],
+                [0, 1],
+                [1, 1],
+                [1, -1]
             ];
 
             for (const [dx, dy] of directions) {
                 let count = 1;
 
-                // 正方向找
                 let nx = x + dx;
                 let ny = y + dy;
                 while (nx >= 0 && nx < GRID_SIZE && ny >= 0 && ny < GRID_SIZE && board[ny][nx] === player) {
@@ -151,7 +192,6 @@
                     ny += dy;
                 }
 
-                // 反方向找
                 nx = x - dx;
                 ny = y - dy;
                 while (nx >= 0 && nx < GRID_SIZE && ny >= 0 && ny < GRID_SIZE && board[ny][nx] === player) {
@@ -165,11 +205,120 @@
             return false;
         }
 
+        function placePiece(x, y, player) {
+            board[y][x] = player;
+            history.push({ x, y, player });
+            drawAll();
+
+            if (checkWin(x, y, player)) {
+                gameOver = true;
+                updateStatus((player === 1 ? '黑棋' : '白棋') + '获胜！');
+                return true;
+            }
+
+            currentPlayer = player === 1 ? 2 : 1;
+            if (gameMode === 'ai' && currentPlayer === 2) {
+                updateStatus('白棋（AI）思考中...');
+            } else {
+                updateStatus('当前回合：' + (currentPlayer === 1 ? '黑棋' : '白棋'));
+            }
+            return false;
+        }
+
+        // 评估某个方向上某一方的连子情况与两端空位数量
+        function evaluateDirection(x, y, dx, dy, player) {
+            let count = 1;
+            let openEnds = 0;
+
+            let nx = x + dx;
+            let ny = y + dy;
+            while (nx >= 0 && nx < GRID_SIZE && ny >= 0 && ny < GRID_SIZE && board[ny][nx] === player) {
+                count++;
+                nx += dx;
+                ny += dy;
+            }
+            if (nx >= 0 && nx < GRID_SIZE && ny >= 0 && ny < GRID_SIZE && board[ny][nx] === 0) {
+                openEnds++;
+            }
+
+            nx = x - dx;
+            ny = y - dy;
+            while (nx >= 0 && nx < GRID_SIZE && ny >= 0 && ny < GRID_SIZE && board[ny][nx] === player) {
+                count++;
+                nx -= dx;
+                ny -= dy;
+            }
+            if (nx >= 0 && nx < GRID_SIZE && ny >= 0 && ny < GRID_SIZE && board[ny][nx] === 0) {
+                openEnds++;
+            }
+
+            if (count >= 5) return 100000;
+            if (count === 4) return openEnds === 2 ? 20000 : (openEnds === 1 ? 4000 : 0);
+            if (count === 3) return openEnds === 2 ? 2500 : (openEnds === 1 ? 400 : 0);
+            if (count === 2) return openEnds === 2 ? 200 : (openEnds === 1 ? 40 : 0);
+            return openEnds > 0 ? 10 : 0;
+        }
+
+        // 计算在 (x, y) 落子对 player 的价值
+        function scorePosition(x, y, player) {
+            const directions = [
+                [1, 0],
+                [0, 1],
+                [1, 1],
+                [1, -1]
+            ];
+            let total = 0;
+            for (const [dx, dy] of directions) {
+                total += evaluateDirection(x, y, dx, dy, player);
+            }
+            // 稍微偏好靠近中心的位置
+            const centerDist = Math.abs(x - 7) + Math.abs(y - 7);
+            total += Math.max(0, 14 - centerDist);
+            return total;
+        }
+
+        // AI 选择最佳落子点（执白 2）
+        function aiMove() {
+            if (gameOver || currentPlayer !== 2) return;
+
+            // 如果棋盘是空的，直接下天元
+            if (history.length === 0) {
+                placePiece(7, 7, 2);
+                return;
+            }
+
+            let bestScore = -1;
+            let candidates = [];
+
+            for (let y = 0; y < GRID_SIZE; y++) {
+                for (let x = 0; x < GRID_SIZE; x++) {
+                    if (board[y][x] !== 0) continue;
+
+                    // 进攻分（白棋自己连子）+ 防守分（堵截黑棋连子，防守权重略高）
+                    const attackScore = scorePosition(x, y, 2);
+                    const defenseScore = scorePosition(x, y, 1) * 1.1;
+                    const score = attackScore + defenseScore;
+
+                    if (score > bestScore) {
+                        bestScore = score;
+                        candidates = [{ x, y }];
+                    } else if (score === bestScore) {
+                        candidates.push({ x, y });
+                    }
+                }
+            }
+
+            if (candidates.length > 0) {
+                const choice = candidates[Math.floor(Math.random() * candidates.length)];
+                placePiece(choice.x, choice.y, 2);
+            }
+        }
+
         canvas.addEventListener('click', (e) => {
             if (gameOver) return;
+            if (gameMode === 'ai' && currentPlayer === 2) return;
 
             const rect = canvas.getBoundingClientRect();
-            // 适配缩放后的 canvas 坐标
             const scaleX = canvas.width / rect.width;
             const scaleY = canvas.height / rect.height;
             const clickX = (e.clientX - rect.left) * scaleX;
@@ -181,20 +330,30 @@
             if (gridX < 0 || gridX >= GRID_SIZE || gridY < 0 || gridY >= GRID_SIZE) return;
             if (board[gridY][gridX] !== 0) return;
 
-            board[gridY][gridX] = currentPlayer;
-            drawAll();
+            const ended = placePiece(gridX, gridY, currentPlayer);
 
-            if (checkWin(gridX, gridY, currentPlayer)) {
-                gameOver = true;
-                document.getElementById('status').textContent =
-                    (currentPlayer === 1 ? '黑棋' : '白棋') + '获胜！';
-                return;
+            if (!ended && gameMode === 'ai' && currentPlayer === 2) {
+                setTimeout(aiMove, 220);
+            }
+        });
+
+        function undoMove() {
+            if (history.length === 0) return;
+
+            // 人机模式下，悔棋一次撤回 AI 和玩家各一步
+            const stepsToUndo = (gameMode === 'ai' && history.length >= 2) ? 2 : 1;
+            for (let i = 0; i < stepsToUndo; i++) {
+                const last = history.pop();
+                if (last) {
+                    board[last.y][last.x] = 0;
+                }
             }
 
-            currentPlayer = currentPlayer === 1 ? 2 : 1;
-            document.getElementById('status').textContent =
-                '当前回合：' + (currentPlayer === 1 ? '黑棋' : '白棋');
-        });
+            gameOver = false;
+            currentPlayer = history.length % 2 === 0 ? 1 : 2;
+            updateStatus('当前回合：' + (currentPlayer === 1 ? '黑棋' : '白棋'));
+            drawAll();
+        }
 
         function resetGame() {
             initBoard();
